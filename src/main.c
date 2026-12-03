@@ -9,6 +9,9 @@
 #include "explorer_usb.h"
 #include "preview.h"
 #include <gint/config.h>
+#ifdef __sh__
+#include "reboot.h"
+#endif
 #include <gint/display.h>
 #include <gint/keyboard.h>
 #include <gint/exword.h>
@@ -860,7 +863,10 @@ int main(void)
         if(app.screen>=0) redraw();
     }
 
+#ifdef __sh__
+    edl_reboot();
+#else
     touch_exword_quit();
-    /* The EX-word runtime uses -2 for a clean return to the host menu. */
     return -2;
+#endif
 }

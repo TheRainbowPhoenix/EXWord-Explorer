@@ -10,8 +10,21 @@ include(GenerateD01)
 include(GenerateEXWORDPackage)
 find_package(Gint 2.11 REQUIRED)
 
+# Explorer is a native D01 (USB and native FS), not an EDL payload.
+# Share the takeover branch's terminal reboot without linking its loader.
+include(FetchContent)
+set(EDELWEISS_REF "takeover" CACHE STRING "Edelweiss branch, tag or commit")
+FetchContent_Declare(edelweiss
+  GIT_REPOSITORY https://github.com/TheRainbowPhoenix/Edelweiss.git
+  GIT_TAG "${EDELWEISS_REF}")
+FetchContent_GetProperties(edelweiss)
+if(NOT edelweiss_POPULATED)
+  FetchContent_Populate(edelweiss)
+endif()
+
 add_executable(explorer
   src/main.c
+  "${edelweiss_SOURCE_DIR}/sdk/reboot.S"
   src/explorer_fs.c
   src/explorer_usb.c
   src/usb_screen.c
@@ -19,6 +32,7 @@ add_executable(explorer
   src/readers/casio_bitmap.c
   src/readers/cjf.c
 )
+target_include_directories(explorer PRIVATE "${edelweiss_SOURCE_DIR}/sdk")
 target_compile_options(explorer PRIVATE
   -Wall -Wextra -Os -flto=auto -fno-pic -fno-pie
   -fno-stack-protector -ffunction-sections -fdata-sections)

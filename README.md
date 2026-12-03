@@ -77,3 +77,13 @@ Windows 和 Linux 客户端可以发送和接收文件。
 这个程序不包含文件写入或固件刷写命令。
 但是，测试菜单在加载更新文件时仍可能修改固件。
 没有完整备份和可靠恢复方法时，请勿尝试。
+
+## Takeover branch
+
+Explorer remains a native gint D01 because its USB and native filesystem
+services depend on the Casio OS. It imports the shared reboot routine
+from Edelweiss's `takeover` branch; normal exit reboots to ROM instead
+of returning to the Casio menu. Desktop simulation and the separate
+UPDADN2 experimental boot are unchanged. Full SDRAM takeover would
+require native storage/USB drivers and a standalone runtime.
+See [the upstream takeover contract](https://github.com/TheRainbowPhoenix/Edelweiss/blob/takeover/docs/TAKEOVER.md).
