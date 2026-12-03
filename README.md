@@ -83,7 +83,10 @@ Windows 和 Linux 客户端可以发送和接收文件。
 Explorer remains a native gint D01 because its USB and native filesystem
 services depend on the Casio OS. It imports the shared reboot routine
 from Edelweiss's `takeover` branch; normal exit reboots to ROM instead
-of returning to the Casio menu. Desktop simulation and the separate
+of returning to the Casio menu. Explorer has no model or firmware
+fingerprint whitelist and does not use Edelweiss's EDL payload arena.
+The device must still support the native D01 loader and gint's hardware,
+MMU and filesystem ABI. Reboot does not roll back storage writes. Desktop simulation and the separate
 UPDADN2 experimental boot are unchanged. Full SDRAM takeover would
 require native storage/USB drivers and a standalone runtime.
 See [the upstream takeover contract](https://github.com/TheRainbowPhoenix/Edelweiss/blob/takeover/docs/TAKEOVER.md).
