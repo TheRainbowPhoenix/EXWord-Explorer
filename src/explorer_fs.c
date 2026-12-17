@@ -12,6 +12,110 @@
 #define EX_WRITE_ONLY 2
 #define EX_READ_WRITE 3
 
+/* RC10/AC10 ROM compatibility: only use the low-level File API and RAM
+ * layout when the live dispatcher and native entry points match the
+ * verified dump. Never jump to guessed addresses on other firmware.
+ * P1 and P2 aliases refer to the same physical ROM. */
+static const volatile uint32_t *verified_file_table(void)
+{
+#ifdef __sh__
+    uintptr_t entry = *(volatile const uint32_t *)0xfd800334u;
+    if(entry != 0x80024860u && entry != 0xa0024860u) return NULL;
+    const volatile uint32_t *code = (const volatile uint32_t *)entry;
+    if(code[0] != 0xd2024008u || code[1] != 0x002e402bu ||
+       code[2] != 0x00090000u || code[3] != 0x801389f0u) return NULL;
+    const volatile uint32_t *table = (const volatile uint32_t *)0x801389f0u;
+    if(table[4] != 0x8004025cu || table[5] != 0x80040370u ||
+       table[6] != 0x80040404u) return NULL;
+    const volatile uint32_t *first = (const volatile uint32_t *)(uintptr_t)table[4];
+    const volatile uint32_t *next = (const volatile uint32_t *)(uintptr_t)table[5];
+    const volatile uint32_t *close = (const volatile uint32_t *)(uintptr_t)table[6];
+    if(first[0] != 0x2fd62fe6u || first[1] != 0x4f227ff0u ||
+       next[0] != 0x2fe64f22u || next[1] != 0x7ff41f62u ||
+       close[0] != 0x2fe64f22u || close[1] != 0x7ffc4411u) return NULL;
+    return table;
+#else
+    return NULL;
+#endif
+}
+
+static int on_volume(const char *path, const char *volume)
+{
+    size_t n = strlen(volume);
+    return path && path[0] == '\\' && path[1] == '\\' &&
+        !strncmp(path+2, volume, n) &&
+        (path[n+2] == 0 || path[n+2] == '\\');
+}
+
+/* data2 is a registered name, not a third implemented flash slot on the
+ * verified firmware. Its index aliases another field in the OS capacity
+ * array. data1 is optional: check the second slot before any native call.
+ * Do not test absence by opening a path (that is precisely what can hang).
+ * Unknown firmware is conservative by default, with a build-time opt-in. */
+static int check_path(const char *path)
+{
+    int second = on_volume(path, "data1");
+    int third = on_volume(path, "data2");
+    if(!second && !third) return 0;
+#ifdef __sh__
+    if(verified_file_table()) {
+        if(third) return EX_FS_UNAVAILABLE;
+        if(!*(volatile const uint16_t *)0xfd800f7au ||
+           !*(volatile const uint32_t *)0x8c008bf0u ||
+           !*(volatile const uint32_t *)0x8c008bf8u ||
+           !*(volatile const uint32_t *)0x8c008c00u ||
+           !*(volatile const uint32_t *)0x8c008c08u)
+            return EX_FS_UNAVAILABLE;
+        return 0;
+    }
+#endif
+#ifdef EXPLORER_ALLOW_UNVERIFIED_DATA_VOLUMES
+    return 0;
+#else
+    return EX_FS_UNAVAILABLE;
+#endif
+}
+
+/* The add-in BFile wrapper supplies a 0x14-byte record; the ROM filesystem
+ * in this dump requires 0x1c bytes including the ROM address and reserved
+ * word. Use the full record for sys0 and retain the standard API elsewhere.
+ * Do not call the native table on an unidentified firmware. */
+typedef struct {
+    uint32_t size;
+    uint16_t kind, flags;
+    uint32_t length;
+    uint8_t date[8];
+    uint32_t rom_address, reserved;
+} rom_info_t;
+_Static_assert(sizeof(rom_info_t) == 0x1c, "ROM file info layout");
+
+static int find_first(const volatile uint32_t *table, const char *pattern,
+    int *handle, char *name, unsigned long *kind)
+{
+    if(!table) return exword_sys_findfirst(pattern,handle,name,kind);
+    typedef int (*fn_t)(const char *, int *, char *, rom_info_t *);
+    rom_info_t info = { .size = sizeof info };
+    int rc = ((fn_t)(uintptr_t)table[4])(pattern,handle,name,&info);
+    if(rc == 0) *kind = info.kind;
+    return rc;
+}
+static int find_next(const volatile uint32_t *table, int handle,
+    char *name, unsigned long *kind)
+{
+    if(!table) return exword_sys_findnext(handle,name,kind);
+    typedef int (*fn_t)(int, char *, rom_info_t *);
+    rom_info_t info = { .size = sizeof info };
+    int rc = ((fn_t)(uintptr_t)table[5])(handle,name,&info);
+    if(rc == 0) *kind = info.kind;
+    return rc;
+}
+static int find_close(const volatile uint32_t *table, int handle)
+{
+    if(!table) return exword_sys_findclose(handle);
+    typedef int (*fn_t)(int);
+    return ((fn_t)(uintptr_t)table[6])(handle);
+}
+
 static int usb_active;
 static int cached_fd=-1, cached_mode;
 static char cached_path[EX_PATH_MAX];
@@ -85,30 +189,58 @@ typedef struct {
 
 static int search_native(search_t *q)
 {
+    int rc = check_path(q->directory);
+    if(rc < 0) return rc;
+    close_cached();
+    const volatile uint32_t *table = on_volume(q->directory, "sys0")
+        ? verified_file_table() : NULL;
+    int sd = on_volume(q->directory, "crd0") ||
+        on_volume(q->directory, "crd1") || on_volume(q->directory, "crd2");
+
+    /* FAT compares the eight-character stem and three-character extension
+     * independently: '*' alone leaves the extension blank. */
     char pattern[EX_PATH_MAX + 4];
     size_t n = strlen(q->directory);
-    if(n + 3 >= sizeof pattern) return -3;
-    memcpy(pattern, q->directory, n);
-    pattern[n++] = '\\';
-    pattern[n++] = '*';
-    pattern[n] = '\0';
+    const char *separator = n == 7 && q->directory[6] == '\\' ? "" : "\\";
+    int count = snprintf(pattern, sizeof pattern, "%s%s%s", q->directory,
+        separator, sd || table ? "*.*" : "*");
+    if(count < 0 || (size_t)count >= sizeof pattern) return -3;
 
     char filename[512] = {0};
-    unsigned long kind = 0;
-    int handle = -1, rc = exword_sys_findfirst(pattern, &handle, filename, &kind);
-    if(rc < 0) {
-        /* The native enumerator reports end/no matches as -16.
-         * Other negative values indicate an inaccessible path/device. */
-        return rc == -16 ? 0 : rc;
+    /* Non-reentrant enumeration; keep the previous name off the 8-KiB stack. */
+    static char previous[512];
+    previous[0] = 0;
+    unsigned long kind = 0, previous_kind = 0;
+    int handle = -1;
+    rc = find_first(table, pattern, &handle, filename, &kind);
+    if(rc != 0) {
+        if(rc == -16 || rc == -1) return 0;
+        /* A positive native status is not a successful search. */
+        return rc < 0 ? rc : -5;
     }
+    if(handle < 0) return -5;
 
-    int index = 0;
-    do {
+    int index = 0, scanned = 0, window_complete = 0;
+    for(;;) {
         filename[sizeof filename - 1] = '\0';
-        const char *name = filename; /* Native EX-word find APIs return a basename. */
-        if(*name && strcmp(name, ".") && strcmp(name, "..")) {
-            if(q->lookfor && !strcmp(name, q->lookfor)) q->found = 1;
-            if(q->rows && index >= q->first && index < q->first + EX_ROWS) {
+        const char *name = filename;
+        /* Do not spin forever if an OS backend reports success without
+         * advancing. The cap also catches cycles of several entries.
+         * This cannot interrupt a syscall which never returns. */
+        if(!*name || (scanned && kind == previous_kind &&
+           !strcmp(previous,name)) || ++scanned > 65536) {
+            rc = EX_FS_ENUM_STALLED;
+            break;
+        }
+        memcpy(previous,name,strlen(name)+1);
+        previous_kind = kind;
+        if(strcmp(name, ".") && strcmp(name, "..")) {
+            if(q->lookfor && !strcmp(name, q->lookfor)) {
+                q->found = 1;
+                rc = -16;
+                break;
+            }
+            if(q->rows && index >= q->first && index - q->first < EX_ROWS) {
                 ex_entry_t *e = &q->rows[index - q->first];
                 size_t length = strlen(name);
                 e->truncated = length >= sizeof e->name;
@@ -119,21 +251,24 @@ static int search_native(search_t *q)
             }
             index++;
         }
+        if(q->known_total > 0 && q->rows &&
+           index >= q->first && index - q->first >= EX_ROWS &&
+           index < q->known_total) {
+            window_complete = 1;
+            rc = -16;
+            break;
+        }
         filename[0] = '\0';
         kind = 0;
-        if(q->known_total > 0 && q->rows &&
-            index >= q->first + EX_ROWS) { rc = -16; break; }
-        rc = exword_sys_findnext(handle, filename, &kind);
-    } while(rc >= 0);
+        rc = find_next(table, handle, filename, &kind);
+        if(rc != 0) break;
+    }
 
-    int close_rc = exword_sys_findclose(handle);
+    int close_rc = find_close(table, handle);
     q->total = index;
-    /* Some EX-word firmwares signal end-of-enumeration with -1 as well
-       as -16. Only a -1 from findfirst() means an empty/unavailable mount;
-       after at least one entry, it is normal EOF. */
-    if(rc != -16 && rc != -1) return rc;
+    if(rc != -16 && rc != -1) return rc < 0 ? rc : -5;
     if(close_rc < 0) return close_rc;
-    return q->known_total > 0 && q->rows ? q->known_total : index;
+    return window_complete ? q->known_total : index;
 }
 
 int ex_list(const char *directory, int first, ex_entry_t rows[EX_ROWS])
@@ -168,6 +303,8 @@ typedef struct {
 
 static int read_native(io_t *q)
 {
+    int available = check_path(q->path);
+    if(available < 0) return available;
     int fd = open_native(q->path, EX_READ_ONLY, q->cache);
     if(fd < 0) return fd;
     int size = exword_sys_get_filesize(fd);
@@ -206,6 +343,8 @@ int ex_read(const char *path, int offset, uint8_t *data, int max, int *size)
 
 static int write_native(io_t *q)
 {
+    int available = check_path(q->path);
+    if(available < 0) return available;
     int fd = open_native(q->path, EX_READ_WRITE, q->cache);
     if(fd < 0) return fd;
     int rc = exword_sys_seek(fd, q->offset, 0);
@@ -231,6 +370,8 @@ typedef struct {
 
 static int create_native(op_t *q)
 {
+    int available = check_path(q->a);
+    if(available < 0) return available;
     close_cached();
     return exword_sys_create(q->a, q->type);
 }
@@ -241,6 +382,8 @@ int ex_create(const char *path, int directory)
 }
 static int delete_native(op_t *q)
 {
+    int available = check_path(q->a);
+    if(available < 0) return available;
     close_cached();
     return exword_sys_delete(q->a);
 }
@@ -251,6 +394,9 @@ int ex_delete(const char *path)
 }
 static int rename_native(op_t *q)
 {
+    int available = check_path(q->a);
+    if(available >= 0) available = check_path(q->b);
+    if(available < 0) return available;
     close_cached();
     return exword_sys_rename(q->a, q->b);
 }
@@ -262,6 +408,9 @@ int ex_rename(const char *from, const char *to)
 
 static int copy_native(op_t *q)
 {
+    int available = check_path(q->a);
+    if(available >= 0) available = check_path(q->b);
+    if(available < 0) return available;
     uint8_t buffer[512];
     int source = exword_sys_open(q->a, EX_READ_ONLY);
     if(source < 0) return source;
@@ -326,6 +475,8 @@ typedef struct {
 
 static int remote_write_native(write_data_t *q)
 {
+    int available = check_path(q->path);
+    if(available < 0) return available;
     if(q->offset < 0 || q->length < 0 || q->length > 2048) return -2;
     int fd = exword_sys_open(q->path, EX_READ_WRITE);
     if(fd < 0) return fd;

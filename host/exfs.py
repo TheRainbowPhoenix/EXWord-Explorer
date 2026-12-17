@@ -29,7 +29,10 @@ class CancelledTransfer(Exception):
 
 class RemoteError(OSError):
     def __init__(self, status: int):
-        super().__init__(f"EX-word filesystem error {status}")
+        detail = {-33: "volume unavailable on this device",
+                  -34: "directory enumeration stalled"}.get(status)
+        super().__init__(f"EX-word filesystem error {status}" +
+                         (f": {detail}" if detail else ""))
         self.status = status
 
 

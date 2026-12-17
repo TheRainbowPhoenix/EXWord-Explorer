@@ -42,6 +42,13 @@ target_link_options(explorer PRIVATE
   -Wl,--print-memory-usage)
 target_link_libraries(explorer Gint::Gint)
 
+# Opt in only on other firmware with independently verified data1/data2.
+option(EXPLORER_ALLOW_UNVERIFIED_DATA_VOLUMES
+  "Allow optional data volumes on unrecognized firmware (may hang)" OFF)
+if(EXPLORER_ALLOW_UNVERIFIED_DATA_VOLUMES)
+  target_compile_definitions(explorer PRIVATE EXPLORER_ALLOW_UNVERIFIED_DATA_VOLUMES=1)
+endif()
+
 generate_d01(TARGET explorer
   OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/explorer.d01"
   MODULE "explor")

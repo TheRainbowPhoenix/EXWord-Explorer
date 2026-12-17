@@ -86,7 +86,12 @@ static int is_press(key_event_t e)
 }
 static void status_rc(const char *operation, int rc)
 {
-    snprintf(app.status, sizeof app.status, "%s: error %d", operation, rc);
+    if(rc == EX_FS_UNAVAILABLE)
+        snprintf(app.status, sizeof app.status, "Volume unavailable (-33)");
+    else if(rc == EX_FS_ENUM_STALLED)
+        snprintf(app.status, sizeof app.status, "Directory enumeration stalled (-34)");
+    else
+        snprintf(app.status, sizeof app.status, "%s: error %d", operation, rc);
 }
 static void status_message(const char *message)
 {
