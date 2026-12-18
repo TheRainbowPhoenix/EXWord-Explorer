@@ -100,8 +100,12 @@ int boot_write(const char *p,int off,const void *buf,int n)
     if(!writable(p)||off<0||n<0||n>BOOT_DATA_MAX)return -33;
     int h=boot_open(p,3);
     if(h<0)return h;
-    int rc=boot_seek(h,off,0);
-    if(rc>=0)rc=CALL(9,int(*)(int,const void*,int))(h,buf,n);
+    /* FAT File_Write appends itself; explicit File_Seek on a zero-length
+     * file reads an uninitialised firmware error out-parameter. Require
+     * sequential offsets instead of issuing that seek. */
+    int size=boot_size(h);
+    int rc=size<0?size:(size==off?0:-2);
+    if(rc==0)rc=CALL(9,int(*)(int,const void*,int))(h,buf,n);
     int end=boot_close(h);
     if(rc>=0&&end<0)return end;
     return rc;
