@@ -55,7 +55,7 @@ class Timeval(ct.Structure):
 
 
 def remote_path(local: str | bytes) -> bytes:
-    """Convert a user-visible /drv0/path to native \\drv0\path.
+    r"""Convert a user-visible /drv0/path to native \\drv0\path.
     A TFTP URL cannot access host paths or escape from a device volume.
     """
     if isinstance(local, bytes):
