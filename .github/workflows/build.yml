@@ -128,6 +128,10 @@ jobs:
             tests/readers.c src/readers/casio_bitmap.c src/readers/cjf.c \
             -o host-dist/test-readers
           ./host-dist/test-readers
+          cc -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+            -Isrc -Itests/fs_mock tests/fs_compat.c src/explorer_fs.c \
+            -Wl,--gc-sections -o host-dist/test-fs-compat
+          ./host-dist/test-fs-compat
           python3 -m unittest discover -s host/tests -v
           python3 host/bridge.py --help >/dev/null
 
@@ -386,3 +390,4 @@ jobs:
           name: EXWord-Explorer-native-USB-evidence
           path: build/exqlem-usb/
           if-no-files-found: warn
+

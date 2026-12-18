@@ -145,7 +145,8 @@ static void send_reply(uint32_t id, int status, uint32_t total,
     usb_commit_sync_timeout(pipe,&deadline);
 }
 
-static int dispatch(uint8_t const *data, int size)
+static int dispatch(uint8_t const *data, int size,
+    ex_entry_t rows[EX_ROWS], int served)
 {
     if(size < 14) return 0;
     uint32_t id=read32(data);
@@ -188,11 +189,14 @@ static int dispatch(uint8_t const *data, int size)
         body_size=6;
     }
     else if(cmd==EXFS_LIST && offset<=0x7fffffff) {
-        ex_entry_t rows[EX_ROWS];
+        /* Borrow the inactive local UI directory window. */
+        if(offset==0 && served==1)
+            screen("Listing directory (native filesystem)...",served);
         /* For subsequent pages, amount carries the previously returned
            directory count. Avoid recounting 100+ entries each page. */
         status=amount>0 ? ex_list_window(path,(int)offset,amount,rows) :
             ex_list(path,(int)offset,rows);
+        if(offset==0 && served==1) screen_dirty=1;
         if(status==-1) status=0; /* Native API: empty directory */
         if(status>=0) {
             total=status;
@@ -251,7 +255,7 @@ static int dispatch(uint8_t const *data, int size)
     return 1;
 }
 
-void ex_usb_remote_screen(void)
+void ex_usb_remote_screen(ex_entry_t rows[EX_ROWS])
 {
     screen("Starting USB...", 0);
     int rc=usb_open(usb_interfaces, GINT_CALL_NULL);
@@ -311,7 +315,7 @@ void ex_usb_remote_screen(void)
             usb_fxlink_drop_transaction();
             continue;
         }
-        if(dispatch(request, got)) {
+        if(dispatch(request, got, rows, served)) {
             served++;
             /* Render transfer milestones, not every USB packet. */
             if(screen_dirty || (served&31)==0) {
@@ -324,3 +328,4 @@ void ex_usb_remote_screen(void)
     usb_close();
     ex_fs_usb_mode(0);
 }
+

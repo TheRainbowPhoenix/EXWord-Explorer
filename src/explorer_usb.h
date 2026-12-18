@@ -11,6 +11,8 @@ extern uint8_t ex_shared_io[EXFS_PACKET];
 
 /* Modal, native EX-word USB remote filesystem service.
    Returns to the volume selector when ESC or AC/ON is pressed. */
-void ex_usb_remote_screen(void);
+/* Borrow the inactive local directory window; no second stack allocation. */
+void ex_usb_remote_screen(ex_entry_t rows[EX_ROWS]);
 
 #endif
+

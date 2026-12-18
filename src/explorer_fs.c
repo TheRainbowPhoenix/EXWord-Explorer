@@ -187,28 +187,80 @@ typedef struct {
     int known_total;
 } search_t;
 
-static int search_native(search_t *q)
+static __attribute__((noinline)) int search_standard(search_t *q)
 {
-    int rc = check_path(q->directory);
-    if(rc < 0) return rc;
-    close_cached();
-    const volatile uint32_t *table = on_volume(q->directory, "sys0")
-        ? verified_file_table() : NULL;
-    int sd = on_volume(q->directory, "crd0") ||
-        on_volume(q->directory, "crd1") || on_volume(q->directory, "crd2");
+    char pattern[EX_PATH_MAX + 4];
+    size_t n = strlen(q->directory);
+    if(n + 3 >= sizeof pattern) return -3;
+    memcpy(pattern, q->directory, n);
+    pattern[n++] = '\\';
+    pattern[n++] = '*';
+    pattern[n] = '\0';
+
+    char filename[512] = {0};
+    unsigned long kind = 0;
+    int handle = -1, rc = exword_sys_findfirst(pattern, &handle, filename, &kind);
+    if(rc < 0) {
+        /* The native enumerator reports end/no matches as -16.
+         * Other negative values indicate an inaccessible path/device. */
+        return rc == -16 ? 0 : rc;
+    }
+
+    int index = 0, scanned = 0;
+    do {
+        if(++scanned > 65536) { rc=EX_FS_ENUM_STALLED; break; }
+        filename[sizeof filename - 1] = '\0';
+        const char *name = filename; /* Native EX-word find APIs return a basename. */
+        if(*name && strcmp(name, ".") && strcmp(name, "..")) {
+            if(q->lookfor && !strcmp(name, q->lookfor)) q->found = 1;
+            if(q->rows && index >= q->first && index - q->first < EX_ROWS) {
+                ex_entry_t *e = &q->rows[index - q->first];
+                size_t length = strlen(name);
+                e->truncated = length >= sizeof e->name;
+                if(length >= sizeof e->name) length = sizeof e->name-1;
+                memcpy(e->name, name, length);
+                e->name[length] = '\0';
+                e->is_dir = kind == EX_DIRECTORY;
+            }
+            index++;
+        }
+        filename[0] = '\0';
+        kind = 0;
+        if(q->known_total > 0 && q->rows &&
+            index >= q->first && index - q->first >= EX_ROWS) { rc = -16; break; }
+        rc = exword_sys_findnext(handle, filename, &kind);
+    } while(rc >= 0);
+
+    int close_rc = exword_sys_findclose(handle);
+    q->total = index;
+    /* Some EX-word firmwares signal end-of-enumeration with -1 as well
+       as -16. Only a -1 from findfirst() means an empty/unavailable mount;
+       after at least one entry, it is normal EOF. */
+    if(rc != -16 && rc != -1) return rc;
+    if(close_rc < 0) return close_rc;
+    return q->known_total > 0 && q->rows ? q->known_total : index;
+}
+
+static __attribute__((noinline)) int search_special(search_t *q,
+    const volatile uint32_t *table, int sd)
+{
+    int rc;
 
     /* FAT compares the eight-character stem and three-character extension
      * independently: '*' alone leaves the extension blank. */
     char pattern[EX_PATH_MAX + 4];
     size_t n = strlen(q->directory);
-    const char *separator = n == 7 && q->directory[6] == '\\' ? "" : "\\";
-    int count = snprintf(pattern, sizeof pattern, "%s%s%s", q->directory,
-        separator, sd || table ? "*.*" : "*");
-    if(count < 0 || (size_t)count >= sizeof pattern) return -3;
+    if(n + 5 > sizeof pattern) return -3;
+    memcpy(pattern, q->directory, n);
+    if(!(n == 7 && q->directory[6] == '\\')) pattern[n++] = '\\';
+    pattern[n++] = '*';
+    if(sd || table) { pattern[n++] = '.'; pattern[n++] = '*'; }
+    pattern[n] = '\0';
 
     char filename[512] = {0};
-    /* Non-reentrant enumeration; keep the previous name off the 8-KiB stack. */
-    static char previous[512];
+    /* Only the special backends need this extra scratch buffer. The USB
+       LIST window is no longer on the stack. */
+    char previous[512];
     previous[0] = 0;
     unsigned long kind = 0, previous_kind = 0;
     int handle = -1;
@@ -269,6 +321,21 @@ static int search_native(search_t *q)
     if(rc != -16 && rc != -1) return rc < 0 ? rc : -5;
     if(close_rc < 0) return close_rc;
     return window_complete ? q->known_total : index;
+}
+
+/* Keep drv0/data0 on the same standard enumeration implementation used
+ * by dd15b713. The FAT and ROM-specific changes must not affect NAND.
+ * The availability guard is applied before entering either backend. */
+static int search_native(search_t *q)
+{
+    int rc = check_path(q->directory);
+    if(rc < 0) return rc;
+    int sd = on_volume(q->directory, "crd0") ||
+        on_volume(q->directory, "crd1") || on_volume(q->directory, "crd2");
+    const volatile uint32_t *table = on_volume(q->directory, "sys0")
+        ? verified_file_table() : NULL;
+    if(sd || table) return search_special(q, table, sd);
+    return search_standard(q);
 }
 
 int ex_list(const char *directory, int first, ex_entry_t rows[EX_ROWS])
@@ -504,3 +571,4 @@ int ex_remote_write(const char *path, int offset,
         .length=length, .bytes=data, .cache=usb_active };
     return fs_invoke(GINT_CALL(remote_write_native, (void *)&q));
 }
+

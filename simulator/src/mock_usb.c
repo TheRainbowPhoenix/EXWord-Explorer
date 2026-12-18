@@ -4,8 +4,9 @@
 uint8_t ex_shared_io[EXFS_PACKET];
 #include <stdio.h>
 extern void sim_capture_named(const char *name);
-void ex_usb_remote_screen(void)
+void ex_usb_remote_screen(ex_entry_t rows[EX_ROWS])
 {
+    (void)rows;
     usb_screen_transfer_t demo={0};
     demo.active=1;
     demo.is_write=0;
@@ -18,3 +19,4 @@ void ex_usb_remote_screen(void)
     usb_screen_draw("Connected to computer",173,&demo);
     sim_capture_named("usb-remote");
 }
+

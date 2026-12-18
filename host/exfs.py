@@ -446,6 +446,9 @@ class DirectUSB:
         actual = ct.c_int()
         rc = self.usb.libusb_bulk_transfer(self.dev, 0x81, buf, size,
                                           ct.byref(actual), self._remaining(deadline))
+        if rc < 0:
+            self._debug("USB IN failed: rc=%d, received=%d bytes (requested=%d)",
+                        rc, actual.value, size)
         self._check(rc, "receiving EXFS response")
         return buf.raw[:actual.value]
 
@@ -629,4 +632,5 @@ class Filesystem:
 
     def ping(self):
         return self.command(CMD_PING, "/drv0")[1] == b"EXFS/1"
+
 

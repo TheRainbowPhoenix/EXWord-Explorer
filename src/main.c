@@ -437,7 +437,7 @@ static void enter_selected(void)
     char target[EX_PATH_MAX];
     if(app.screen == SCREEN_VOLUMES) {
         if(app.selected==VOLUME_COUNT) {
-            ex_usb_remote_screen();
+            ex_usb_remote_screen(app.rows);
             app.status[0]=0;
             return;
         }
@@ -869,3 +869,4 @@ int main(void)
     /* The EX-word runtime uses -2 for a clean return to the host menu. */
     return -2;
 }
+
