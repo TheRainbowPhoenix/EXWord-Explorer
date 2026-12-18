@@ -80,9 +80,17 @@ class ExQlemUSB:
             header=HEADER.pack(0x100,len(req),2048,b"exfs",b"req")
             for part in (header,req):
                 for i in range(0,len(part),64):
-                    self._send(3,b"\x02"+part[i:i+64])
-                    # The simulator's physical endpoint is single-buffered.
-                    time.sleep(.002)
+                    # ExQlem checked OUT: only advance after ACK. A guest
+                    # with a busy single-buffer FIFO NAKs instead of dropping
+                    # the packet. Match the simulator's USB/IP adapter.
+                    deadline=time.monotonic()+self.socket.gettimeout()
+                    while True:
+                        self._send(5,b"\x02"+part[i:i+64])
+                        code,body=self._recv()
+                        if code==0x83:break
+                        if code!=0x85:raise IOError(f"USB OUT error {code:#x} {body.hex()}")
+                        if time.monotonic()>=deadline:raise TimeoutError("USB OUT remained NAK")
+                        time.sleep(.001)
             raw=bytearray()
             expected=None
             while expected is None or len(raw)<expected:

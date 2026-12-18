@@ -105,7 +105,15 @@ int boot_write(const char *p,int off,const void *buf,int n)
      * sequential offsets instead of issuing that seek. */
     int size=boot_size(h);
     int rc=size<0?size:(size==off?0:-2);
-    if(rc==0)rc=CALL(9,int(*)(int,const void*,int))(h,buf,n);
+    if(rc==0){
+        rc=CALL(9,int(*)(int,const void*,int))(h,buf,n);
+        /* Native success return can be the resulting file position rather
+         * than the count written. Check the actual length before closing. */
+        if(rc>=0){
+            int after=boot_size(h);
+            rc=after<0?after:(after==off+n?n:-1);
+        }
+    }
     int end=boot_close(h);
     if(rc>=0&&end<0)return end;
     return rc;

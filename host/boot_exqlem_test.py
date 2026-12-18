@@ -8,7 +8,7 @@ reached; never modify a user's actual flash/dump.
 import argparse, io, json, os, socket, struct, subprocess, threading, time
 from pathlib import Path
 from exqlem_transport import ExQlemUSB
-from exfs import Filesystem
+from exfs import Filesystem, RemoteError
 from bridge import TFTPServer
 
 def make_sd(out, updater):
@@ -101,6 +101,11 @@ def main():
                 try:
                     print('descriptors',*(x.hex() for x in usb.connect()),flush=True)
                     fs=Filesystem(usb);assert fs.ping();print('EXFS PING passed',flush=True)
+                    for volume in ('data1','data2','crd1','crd2'):
+                        try:fs.list('/'+volume)
+                        except RemoteError as e:assert e.status==-33,e
+                        else:raise AssertionError('Unexpected optional volume '+volume)
+                    assert fs.ping();print('Unavailable volumes rejected; USB still responsive',flush=True)
                     root=fs.list('/crd0');print('SD root',root,flush=True)
                     listing=fs.list('/crd0/CASIO');print('CASIO list',listing,flush=True)
                     assert any(x[1].upper()=='SAMPLE.BIN' for x in listing)
@@ -114,7 +119,7 @@ def main():
                             assert b'SAMPLE.BIN' in names.upper();print('TFTP LIST',names,flush=True)
                             assert tftp_rrq(addr,'/crd0/CASIO/SAMPLE.BIN')==expected
                             print('TFTP read verified',flush=True)
-                            payload=b'EXQLEM TFTP WRITE\n'*95
+                            payload=b'EXQLEM TFTP WRITE\n'*150
                             tftp_wrq(addr,'/crd0/CASIO/WRITE.TXT',payload)
                             assert tftp_rrq(addr,'/crd0/CASIO/WRITE.TXT')==payload
                             print('TFTP write/readback verified',flush=True)
@@ -122,4 +127,23 @@ def main():
                 finally:usb.close()
         finally:
             proc.terminate();proc.wait(timeout=10)
+    # Check that bytes really persisted on the SD card, not merely in RAM.
+    # This geometry is the exact disposable fixture made in make_sd().
+    img=(work/'sd.img').read_bytes()
+    fa=(2048+1)*512;root=fa+256*512;data=root+32*512
+    def entries(pos):
+        for i in range(pos,pos+2048,32):
+            e=img[i:i+32]
+            if not e[0]:break
+            if e[0]!=0xe5 and e[11]!=15:
+                yield e[:11],struct.unpack_from('<H',e,26)[0],struct.unpack_from('<I',e,28)[0]
+    directory=next(c for name,c,_ in entries(root) if name==b'CASIO      ')
+    cluster,size=next((c,n) for name,c,n in entries(data+(directory-2)*2048) if name==b'WRITE   TXT')
+    out=bytearray();seen=set()
+    while 2<=cluster<0xfff8:
+        assert cluster not in seen;seen.add(cluster)
+        start=data+(cluster-2)*2048;out.extend(img[start:start+2048])
+        cluster=struct.unpack_from('<H',img,fa+cluster*2)[0]
+    assert size==len(payload) and out[:size]==payload
+    print('Independent FAT16 persisted write verified',size,flush=True)
 if __name__=='__main__':main()
