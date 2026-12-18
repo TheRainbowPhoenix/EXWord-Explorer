@@ -13,15 +13,16 @@ translating TFTP requests to USB filesystem operations.
    unzip it, and run: python3 bridge.py
 4. The Tkinter GUI opens, and TFTP is served at 127.0.0.1:6969.
 
-Host artifact includes bridge.py, exfs.py and the compiled libfxlink.so.
+Host artifact includes bridge.py, exfs.py and the compiled libfxlink.so for optional legacy use. The default transport uses libusb directly.
 You need Python 3.10+, libusb-1.0 and Tkinter for the GUI. On Linux you
 might need udev permissions. For Windows, download the EXWord-Explorer-host-windows artifact from the
 same CI run. It includes libfxlink.dll, libusb-1.0.dll and the Python
 scripts; place them together and run python bridge.py. If DLL loading
 fails, make sure a compatible 64-bit Python interpreter and required
-UCRT libraries are available, or supply --libfxlink explicitly.
+UCRT libraries are available. The libusb DLL must be next to the scripts (or in the directory provided via --libfxlink).
 
 Options:
+- --legacy-fxlink: use the former asynchronous libfxlink transport for comparison.
 - --no-gui: TFTP server without the desktop interface.
 - --no-tftp: desktop interface only.
 - --allow-write: enable uploading via TFTP (disabled by default).
@@ -99,7 +100,15 @@ commands, native paths, sizes, response status values, ignored packets,
 and request timeouts. Verbose output goes to stderr; it does not dump
 file contents.
 
-**Fixed:** The original host code called
+**Default transport:** direct libusb sends the 44-byte fxlink header and
+EXFS payload separately, with explicit ZLPs for full-sized transactions.
+Every transfer has a finite timeout and verbose output identifies whether
+the header, payload or response stalled. After a partial transfer or timeout,
+restart USB Remote and reconnect; the bridge does not blindly retry writes.
+Update both Python scripts and use the matching libusb DLL from the CI artifact.
+The former asynchronous transport remains available with --legacy-fxlink.
+
+**Legacy transport:** The original host code called
 `fxlink_device_start_bulk_IN()` after every response, even though
 libfxlink's receive callback already resubmits its bulk-IN transfer.
 This triggered `Could not restart fxlink receiver` immediately after
@@ -159,3 +168,4 @@ on-device transfer dashboard needs support for BEGIN in both ends.
 ### Device filesystem compatibility
 
 The device returns EXFS error -33 for an unavailable optional data volume and -34 for a stalled directory enumeration (a repeated/empty entry or iteration limit). The native OS calls are shared by local and remote browsing. A synchronous OS syscall that never returns still cannot be interrupted by these checks.
+

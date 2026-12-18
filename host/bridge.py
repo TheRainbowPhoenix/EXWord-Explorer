@@ -21,7 +21,7 @@ import threading
 import time
 from pathlib import Path
 
-from exfs import (Filesystem, FxlinkUSB, VOLUMES, remote_path, display_path,
+from exfs import (Filesystem, FxlinkUSB, DirectUSB, VOLUMES, remote_path, display_path,
                   MAX_CHUNK, CancelledTransfer)
 
 BLOCK = 512
@@ -445,7 +445,8 @@ def gui(filesystem):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="EX-word USB filesystem bridge")
-    parser.add_argument("--libfxlink", help="Path to libfxlink shared library")
+    parser.add_argument("--libfxlink", help="Legacy libfxlink path (also a libusb directory hint)")
+    parser.add_argument("--legacy-fxlink", action="store_true", help="Use the old libfxlink transport instead of direct libusb")
     parser.add_argument("--no-gui", action="store_true", help="Only run TFTP")
     parser.add_argument("--no-tftp", action="store_true", help="Only show GUI")
     parser.add_argument("--allow-write", action="store_true",
@@ -461,7 +462,7 @@ def main(argv=None):
     opts = parser.parse_args(argv)
     if opts.no_gui and opts.no_tftp:
         parser.error("One of GUI or TFTP must remain enabled")
-    transport = FxlinkUSB(opts.libfxlink, verbose=opts.verbose)
+    transport = (FxlinkUSB if opts.legacy_fxlink else DirectUSB)(opts.libfxlink, verbose=opts.verbose)
     server = None
     try:
         transport.connect(timeout=opts.timeout)
@@ -490,3 +491,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
