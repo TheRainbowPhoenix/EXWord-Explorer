@@ -400,7 +400,7 @@ def gui(filesystem):
                             if cancel_event.is_set():
                                 raise CancelledTransfer('Download cancelled')
                             child = folder / safe_name(raw)
-                            source = path + b'\\\\' + raw
+                            source = path + b'\\' + raw
                             if isdir:
                                 child.mkdir()
                                 pending.append((source, child))
