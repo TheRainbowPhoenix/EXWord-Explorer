@@ -330,6 +330,7 @@ static int search_native(search_t *q)
 {
     int rc = check_path(q->directory);
     if(rc < 0) return rc;
+    close_cached();
     int sd = on_volume(q->directory, "crd0") ||
         on_volume(q->directory, "crd1") || on_volume(q->directory, "crd2");
     const volatile uint32_t *table = on_volume(q->directory, "sys0")
@@ -545,7 +546,8 @@ static int remote_write_native(write_data_t *q)
     int available = check_path(q->path);
     if(available < 0) return available;
     if(q->offset < 0 || q->length < 0 || q->length > 2048) return -2;
-    int fd = exword_sys_open(q->path, EX_READ_WRITE);
+    close_cached();
+    int fd = exword_sys_open(q->path, EX_WRITE_ONLY);
     if(fd < 0) return fd;
     int rc = exword_sys_seek(fd, q->offset, 0);
     if(rc >= 0) {
@@ -560,8 +562,7 @@ static int remote_write_native(write_data_t *q)
         }
         if(n == q->length) rc = n;
     }
-    int closed = close_native(fd,q->cache);
-    if(rc < 0 && q->cache) close_cached();
+    int closed = exword_sys_close(fd);
     return rc >= 0 && closed < 0 ? closed : rc;
 }
 int ex_remote_write(const char *path, int offset,
