@@ -610,6 +610,8 @@ class Filesystem:
                 done += len(chunk)
                 if progress:
                     progress(done, size)
+            if (size is not None and done != size) or self.stat(path) != done:
+                raise IOError('Remote upload size verification failed')
         except Exception:
             try:
                 self.remove(path)
