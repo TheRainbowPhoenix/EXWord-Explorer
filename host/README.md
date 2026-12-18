@@ -155,3 +155,7 @@ The Tkinter GUI now includes both a vertical directory-list scrollbar
 and a horizontal scrollbar for long filenames. On Windows, update
 `bridge.py` and `exfs.py` together with the device add-in: the
 on-device transfer dashboard needs support for BEGIN in both ends.
+
+### Device filesystem compatibility
+
+The device returns EXFS error -33 for an unavailable optional data volume and -34 for a stalled directory enumeration (a repeated/empty entry or iteration limit). The native OS calls are shared by local and remote browsing. A synchronous OS syscall that never returns still cannot be interrupted by these checks.

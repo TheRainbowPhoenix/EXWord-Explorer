@@ -3,7 +3,15 @@
 EXWord Explorer browses files on CASIO EX-word electronic dictionaries.
 It opens folders, views files in hex, and previews Casio bitmaps and CJF fonts.
 It can create, rename, copy, move, and delete files.
-It shows the eight registered volumes: drv0, sys0, data0, data1, data2, crd0, crd1, and crd2.
+It shows the eight candidate volumes: drv0, sys0, data0, data1, data2, crd0, crd1, and crd2. A registered name does not guarantee that the hardware supports it.
+
+### Filesystem compatibility
+
+SD-card listings use `*.*` because the native FAT matcher treats the extension separately. The same enumerator is used locally and over EXFS. It rejects repeated/empty entries and bounds the number of successful iterations; it cannot time out an OS syscall that never returns.
+
+The RC10/AC10 ROM layout verified from a firmware dump requires a 28-byte `sys0` metadata record instead of the add-in wrapper's 20-byte record. When the live dispatcher and native entry points match that layout, Explorer uses the full native record for ROM enumeration. Other firmware retains the normal add-in API. No firmware is modified.
+
+`data1` is opened only if the verified firmware reports a second initialized data-flash slot; `data2` is not implemented by that layout. Both optional volumes fail closed on unknown layouts (EXFS error -33) rather than probing potentially absent hardware. Developers with independently verified hardware can build with `-DEXPLORER_ALLOW_UNVERIFIED_DATA_VOLUMES=ON` to opt in on unknown layouts. This does not bypass the guard on the verified layout. Hardware testing is still required.
 
 Press EXE to open a folder or a file.
 Press SOUND in the hex viewer to see the preview options.

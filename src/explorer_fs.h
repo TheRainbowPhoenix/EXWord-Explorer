@@ -8,6 +8,10 @@
 #define EX_PATH_MAX 320
 #define EX_ROWS 20
 
+/* Native-style errors also returned over EXFS. */
+#define EX_FS_UNAVAILABLE (-33)
+#define EX_FS_ENUM_STALLED (-34)
+
 typedef struct {
     char name[EX_NAME_MAX];
     int is_dir;
