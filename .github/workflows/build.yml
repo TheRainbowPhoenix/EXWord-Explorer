@@ -95,7 +95,7 @@ jobs:
           for forbidden in ["exword_sys_write","exword_sys_create",
               "exword_sys_delete","exword_sys_sdformat","exword_sys_write2"]:
               assert forbidden not in symbols, forbidden
-          print("UPDADN2 header, entry point and no-write checks passed")
+          print("UPDADN2 header, entry point and no-add-in-write-syscall checks passed")
           PY
 
       - name: Upload experimental standalone test-menu browser
@@ -297,3 +297,4 @@ jobs:
           path: simulator-win-dist/
           if-no-files-found: error
           retention-days: 14
+

@@ -1,10 +1,7 @@
-/* Experimental non-flashing UPDADN2.BIN EX-word test-menu program.
+/* Experimental UPDADN2.BIN EX-word test-menu program.
  * Reuses the fxSDK raw SH startup and the NCInput_gint 8x8 font.
- * NO write, erase, format, flash, or firmware-update functions are linked.
- *
- * The service dispatcher at 0x74000000 is present on tested DATAPLUS
- * runtimes. It is NOT known whether E models expose this dispatcher in
- * their engineering/Test Menu. The browser is opt-in after startup.
+ * Native ROM filesystem calls require an exact verified dispatcher.
+ * USB writes are restricted to crd0/CASIO; no raw flash operations.
  */
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -20,14 +17,7 @@ typedef unsigned int u32;
 #define PRDR (*(volatile u8 *)0xa405013c)
 #define LCD  (*(volatile u16 *)0xb4000000)
 
-extern int exword_sys_findfirst(const char *,int *,char *,unsigned long *);
-extern int exword_sys_findnext(int,char *,unsigned long *);
-extern int exword_sys_findclose(int);
-extern int exword_sys_open(const char *,int);
-extern int exword_sys_close(int);
-extern int exword_sys_get_filesize(int);
-extern int exword_sys_seek(int,int,int);
-extern int exword_sys_read(int,void *,int);
+#include "boot_fs.h"
 
 static const unsigned char font8x8[96][8] = {
     {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // space
@@ -138,7 +128,7 @@ static int selected, first, total, depth, filesize, hex_offset;
 static int current_volume;
 static char path[256];
 static const char *const volumes[]={
-    "drv0","sys0","data0","data1","data2","crd0","crd1","crd2"
+    "drv0","sys0","data0","data1","data2","crd0","crd1","crd2","USB Remote"
 };
 
 /* Freestanding build: no C runtime is available at the test-menu entry. */
@@ -229,14 +219,14 @@ static void render(void)
     rect(0,0,527,31,BLUE);
     text(12,11,"EXWord Explorer - UPDADN2",WHITE);
     rect(0,297,527,319,BLUE);
-    text(10,304,"Read-only experimental boot  |  EXIT back",WHITE);
+    text(10,304,"Experimental boot  |  EXIT back",WHITE);
 
     if(current_page==0) {
         text(15,43,"Registered volumes",BLACK);
         text(15,63,"EXE attempts read-only directory access.",DARK);
-        text(15,80,"E / Test Menu OS APIs are unverified.",DARK);
-        for(int i=0;i<8;i++) {
-            int y=107+i*21;
+        text(15,80,"USB Remote available (last item).",DARK);
+        for(int i=0;i<9;i++) {
+            int y=100+i*21;
             if(i==selected)rect(8,y-3,500,y+14,LIGHT);
             text(20,y,volumes[i],i==selected?BLACK:DARK);
         }
@@ -302,19 +292,22 @@ static int next_key(void)
 }
 static int directory_list(void)
 {
-    char pattern[260],found[256]={0};
+    char pattern[260],found[512]={0};
     unsigned long kind=0;
     int handle=-1;
     copy(pattern,directory,sizeof pattern);
-    append(pattern,"\\*",sizeof pattern);
+    append(pattern,"\\*.*",sizeof pattern);
     error_text[0]=0;
-    int rc=exword_sys_findfirst(pattern,&handle,found,&kind);
-    if(rc<0) {
-        copy(error_text,"Directory empty or OS API missing",sizeof error_text);
+    int rc=boot_findfirst(pattern,&handle,found,&kind);
+    total=selected=first=0;
+    if(rc!=0 || handle<0) {
+        copy(error_text,rc==-33?"Volume or ROM ABI unavailable":"Directory empty or native error",sizeof error_text);
         return 0;
     }
     total=0;
+    unsigned scanned=0;
     do {
+        if(++scanned>1024 || !found[0]) break;
         if(total<72 && found[0] && found[0]!='.') {
             copy(names[total],found,sizeof names[total]);
             folder[total]=(kind==5);
@@ -322,32 +315,32 @@ static int directory_list(void)
         }
         kind=0;
         found[0]=0;
-        rc=exword_sys_findnext(handle,found,&kind);
-    } while(rc>=0 && total<72);
-    exword_sys_findclose(handle);
+        rc=boot_findnext(handle,found,&kind);
+    } while(rc==0 && total<72);
+    boot_findclose(handle);
     selected=first=0;
     return total;
 }
 static void open_file(void)
 {
-    int fd=exword_sys_open(path,1);
+    int fd=boot_open(path,1);
     if(fd<0){copy(error_text,"Cannot open file",sizeof error_text);return;}
-    filesize=exword_sys_get_filesize(fd);
+    filesize=boot_size(fd);
     hex_offset=0;
     if(filesize>=0) {
-        exword_sys_seek(fd,0,0);
-        int n=exword_sys_read(fd,hexdata,filesize<192?filesize:192);
+        boot_seek(fd,0,0);
+        int n=boot_read(fd,hexdata,filesize<192?filesize:192);
         if(n>=0)current_page=2;
     }
-    exword_sys_close(fd);
+    boot_close(fd);
 }
 static void read_hex(void)
 {
-    int fd=exword_sys_open(path,1);
+    int fd=boot_open(path,1);
     if(fd<0)return;
-    exword_sys_seek(fd,hex_offset,0);
-    exword_sys_read(fd,hexdata,(filesize-hex_offset)<192?(filesize-hex_offset):192);
-    exword_sys_close(fd);
+    boot_seek(fd,hex_offset,0);
+    boot_read(fd,hexdata,(filesize-hex_offset)<192?(filesize-hex_offset):192);
+    boot_close(fd);
 }
 void main(void)
 {
@@ -359,8 +352,15 @@ void main(void)
         int k=next_key();
         if(current_page==0) {
             if(k==K_UP && selected>0)selected--;
-            else if(k==K_DOWN && selected<7)selected++;
+            else if(k==K_DOWN && selected<8)selected++;
             else if(k==K_EXE) {
+                if(selected==8) {
+                    clear(WHITE);text(12,12,"USB Remote - EXFS/1",BLACK);
+                    text(12,40,"Connect USB / TFTP host bridge.",DARK);
+                    text(12,60,"Writes: files under crd0/CASIO",DARK);
+                    present();boot_usb_start();
+                    for(;;)boot_usb_poll();
+                }
                 current_volume=selected;
                 directory[0]='\\';directory[1]='\\';directory[2]=0;
                 append(directory,volumes[selected],sizeof directory);
@@ -403,3 +403,4 @@ void main(void)
         }
     }
 }
+

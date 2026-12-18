@@ -11,6 +11,8 @@ SECTIONS
     .bss (NOLOAD) : { *(.bss*) *(COMMON) }
     . = ALIGN(16);
     .stack (NOLOAD) : { . += 0x4000; __stack_top = .; }
+    ASSERT(__stack_top <= 0x8c1f0000, "Updater exceeds reserved RAM")
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
     ASSERT(_start == 0x8c190000, "Unexpected entry address")
 }
+
