@@ -590,11 +590,22 @@ def main():
                     # must return to the firmware Library, not reboot.
                     press("esc", 2)
                     assert_screen(shot("remote-exited"), "explorer")
-                    press("esc", 3)
-                    im = shot("normal-exit")
-                    # Library title/tab band must look like the pre-launch
-                    # stock firmware, not the Explorer UI or startup splash.
-                    assert library_screen(im), "normal D01 did not return to Library"
+                    # The USB close path may still be draining input when
+                    # the volume screen is first drawn. Allow missed keys,
+                    # but only retry while the actual Explorer home is visible.
+                    deadline = time.monotonic() + 30 * args.timescale
+                    attempt = 0
+                    while time.monotonic() < deadline:
+                        im = shot(f"normal-exit-{attempt}")
+                        if library_screen(im):
+                            break
+                        assert_screen(im, "explorer")
+                        press("esc", 5)
+                        attempt += 1
+                    else:
+                        raise AssertionError("normal D01 did not return to Library")
+                    shot("normal-exit")
+                    print("NORMAL D01 CLEAN EXIT PASS", flush=True)
                     log = (out / "qemu.log").read_text(errors="replace")
                     free_values = [int(x) for x in re.findall(r"LIBRARY free bytes=(\d+)", log)]
                     assert free_values and all(80 * 1024**2 < n <= 100 * 1024**2 for n in free_values), free_values
