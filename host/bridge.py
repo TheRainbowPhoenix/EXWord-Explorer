@@ -369,7 +369,54 @@ def gui(filesystem):
 
     def receive():
         item = selected()
-        if not item or item[0]:
+        if not item:
+            return
+        if item[0]:
+            parent = filedialog.askdirectory()
+            if not parent:
+                return
+            remote = child_path(item[2])
+            def download_tree():
+                import tempfile
+                import shutil
+                def safe_name(raw):
+                    name = raw.decode('shift_jis')
+                    if (not name or name in ('.', '..') or
+                        any(c in name for c in '/\\\\:<>|?*"') or
+                        name.rstrip(' .') != name or Path(name).is_reserved()):
+                        raise ValueError('Unsafe local filename: ' + repr(name))
+                    return name
+                destination = Path(parent) / safe_name(item[2])
+                if destination.exists():
+                    raise FileExistsError(str(destination))
+                staging = Path(tempfile.mkdtemp(prefix='.exword-', dir=parent))
+                try:
+                    pending = [(remote, staging)]
+                    while pending:
+                        if cancel_event.is_set():
+                            raise CancelledTransfer('Download cancelled')
+                        path, folder = pending.pop()
+                        for isdir, _, raw in filesystem.list(path):
+                            if cancel_event.is_set():
+                                raise CancelledTransfer('Download cancelled')
+                            child = folder / safe_name(raw)
+                            source = path + b'\\\\' + raw
+                            if isdir:
+                                child.mkdir()
+                                pending.append((source, child))
+                            else:
+                                with child.open('xb') as output:
+                                    filesystem.download(source, output, progress=progress,
+                                                        cancelled=cancel_event.is_set)
+                    if cancel_event.is_set():
+                        raise CancelledTransfer('Download cancelled')
+                    if destination.exists():
+                        raise FileExistsError(str(destination))
+                    staging.rename(destination)
+                finally:
+                    if staging.exists():
+                        shutil.rmtree(staging)
+            run(download_tree, lambda _: status.set('Received ' + item[1]), transfer=True)
             return
         local = filedialog.asksaveasfilename(initialfile=item[1])
         if not local:
